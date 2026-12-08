@@ -2,10 +2,9 @@
 //!
 //! The M720 reports a tilt as a discrete horizontal scroll: `line(v=0, h=±1)`,
 //! `continuous=0`. The sign macOS delivers depends on the system natural
-//! scrolling setting, so callers pass the *device* direction (undo the
-//! system's inversion first; see `natural.rs`). Holding the tilt repeats those events, so a tilt fires its
-//! action once and further same-direction events are ignored until there's a
-//! pause of `cooldown`.
+//! scrolling setting, so classification uses the event's inversion flag.
+//! Holding the tilt repeats those events, so a tilt fires its action once and
+//! further same-direction events are ignored until there's a pause of `cooldown`.
 //!
 //! Horizontal scrolling is meant to come only from Shift + wheel (see
 //! `scroll.rs`), so other discrete horizontal events are blocked by default.
@@ -18,41 +17,37 @@ pub enum Dir {
     Right,
 }
 
-/// What to do with a scroll event, as far as horizontal scrolling goes.
+/// What to do with a scroll event after wheel processing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Horizontal {
-    /// Not a native discrete horizontal event (vertical wheel, trackpad...):
-    /// carry on with normal handling (incl. the Shift + wheel rewrite).
-    NotNative,
     /// A wheel tilt: run the tilt action (debounced) and drop the event.
     Tilt(Dir),
     /// Drop it: horizontal scrolling only comes from Shift + wheel.
     Block,
-    /// Let it through as a sideways scroll.
+    /// Deliver the event to apps.
     Pass,
 }
 
-/// Classify a scroll event. `line_v`/`line_h` are the line deltas in device
-/// direction (as if natural scrolling were off).
+/// Classify a discrete, horizontal-only wheel event with a nonzero line delta.
 ///
 /// Our own Shift rewrite happens later in the same callback, so it never shows
 /// up here. Shift + tilt is not treated as a tilt: if it were, any Shift +
 /// wheel event that arrived already horizontal could switch desktops.
 pub fn classify(
-    line_v: i64,
     line_h: i64,
-    continuous: bool,
+    inverted: bool,
     shift: bool,
     tilt_enabled: bool,
     only_with_shift: bool,
 ) -> Horizontal {
-    if continuous || line_v != 0 || line_h == 0 {
-        return Horizontal::NotNative;
-    }
     if tilt_enabled && !shift {
         // Device direction: positive horizontal delta = wheel pushed left
         // (classic scrolling shows the content to the left).
-        return Horizontal::Tilt(if line_h > 0 { Dir::Left } else { Dir::Right });
+        return Horizontal::Tilt(if (line_h > 0) != inverted {
+            Dir::Left
+        } else {
+            Dir::Right
+        });
     }
     if only_with_shift {
         Horizontal::Block
@@ -96,33 +91,27 @@ mod tests {
     use Horizontal::*;
 
     /// classify with tilt on and horizontal-only-via-Shift on (the defaults).
-    fn default(v: i64, h: i64, continuous: bool, shift: bool) -> Horizontal {
-        classify(v, h, continuous, shift, true, true)
+    fn default(h: i64, inverted: bool, shift: bool) -> Horizontal {
+        classify(h, inverted, shift, true, true)
     }
 
     #[test]
     fn classifies_tilts() {
-        assert_eq!(default(0, 1, false, false), Tilt(Dir::Left));
-        assert_eq!(default(0, -1, false, false), Tilt(Dir::Right));
-        // Vertical wheel (incl. Shift + wheel, rewritten later), trackpad,
-        // empty event: not native horizontal, handled elsewhere.
-        assert_eq!(default(-1, 0, false, false), NotNative);
-        assert_eq!(default(-1, 0, false, true), NotNative);
-        assert_eq!(default(0, 1, true, false), NotNative);
-        assert_eq!(default(0, 0, false, false), NotNative);
+        assert_eq!(default(1, false, false), Tilt(Dir::Left));
+        assert_eq!(default(-1, false, false), Tilt(Dir::Right));
+        assert_eq!(default(-1, true, false), Tilt(Dir::Left));
+        assert_eq!(default(1, true, false), Tilt(Dir::Right));
     }
 
     #[test]
     fn horizontal_only_via_shift() {
         // Shift + tilt: no desktop switch, and no sideways scroll either.
-        assert_eq!(default(0, 1, false, true), Block);
+        assert_eq!(default(1, false, true), Block);
         // Tilt actions off: tilt still can't scroll sideways...
-        assert_eq!(classify(0, -1, false, false, false, true), Block);
+        assert_eq!(classify(-1, false, false, false, true), Block);
         // ...unless the restriction is turned off too.
-        assert_eq!(classify(0, -1, false, false, false, false), Pass);
-        assert_eq!(classify(0, 1, false, true, true, false), Pass);
-        // Trackpad sideways scrolling is never touched.
-        assert_eq!(classify(0, 5, true, false, false, true), NotNative);
+        assert_eq!(classify(-1, false, false, false, false), Pass);
+        assert_eq!(classify(1, false, true, true, false), Pass);
     }
 
     #[test]

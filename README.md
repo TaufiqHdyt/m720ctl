@@ -101,10 +101,9 @@ two settings panes. In **System Settings → Privacy & Security**, turn on
 listed, click `+` and choose `~/.local/bin/m720ctl` (press ⌘⇧G in the file
 picker to type the path).
 
-You don't need to restart anything. Until both permissions are granted, the
-agent exits every ~10 seconds and launchd starts it again, because a running
-process often doesn't notice a new grant. It starts working within about 20
-seconds after you grant them.
+You don't need to restart anything. Until the tap can start, the agent exits
+after each failed attempt and launchd retries about every 10 seconds. A fresh
+process can pick up permission grants made since the last attempt.
 
 Check that it's running:
 
@@ -149,7 +148,7 @@ permission entries stay; the script tells you where they are.
 |---|---|
 | `src/main.rs` | Argument parsing; waits for permissions; starts the tap |
 | `src/tap.rs` | Active tap (session level) + `--watch` listen-only tap; turns the tap back on if macOS disables it |
-| `src/scroll.rs` | Shift + wheel: moves the vertical line, fixed-point, and pixel deltas to the horizontal axis and clears Shift |
+| `src/scroll.rs` | Passes continuous scroll through, dispatches native horizontal wheel events, and rewrites Shift + wheel |
 | `src/natural.rs` | Mouse-wheel scroll direction (`natural_scroll`): undoes or applies the system's natural-scrolling inversion on discrete wheel events, using the event's own "inverted" flag (field 137) |
 | `src/tilt.rs` | Recognizes wheel tilt (discrete horizontal scroll, no Shift) and fires once per tilt |
 | `src/buttons.rs` | `OtherMouse*` + button number → pass / block / run action |

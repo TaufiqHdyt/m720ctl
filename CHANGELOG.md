@@ -6,11 +6,14 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-08
+
 ### Changed
-- While waiting for permissions under launchd, the agent exits every ~10 s so
-  launchd restarts it; a running process often doesn't notice a new grant.
-- While waiting under launchd, log one line per relaunch instead of the full
-  help text.
+- While waiting for permissions under launchd, the agent attempts to create
+  the tap once per launch. Launchd retries about every 10 seconds.
+- Skip extra-button events when no buttons are mapped. Pass continuous
+  scrolling through immediately and normalize direction during the Shift +
+  wheel rewrite.
 
 ### Fixed
 - The log file (`~/Library/Logs/m720ctl.log`) no longer grows without limit:

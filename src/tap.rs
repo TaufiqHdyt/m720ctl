@@ -1,8 +1,8 @@
 //! The event taps: the active remapping tap and the listen-only `--watch` tap.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use core_foundation::base::TCFType;
@@ -17,7 +17,7 @@ use crate::buttons::{self, Verdict};
 use crate::config::Config;
 use crate::natural;
 use crate::scroll;
-use crate::tilt::{self, Debounce, Dir, Horizontal};
+use crate::tilt::{Debounce, Dir, Horizontal};
 
 extern "C" {
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
@@ -58,70 +58,60 @@ fn run(tap: CGEventTap<'static>) -> ! {
     unreachable!("run loop exited");
 }
 
+fn remap_events(cfg: &Config) -> Vec<CGEventType> {
+    // Scroll direction is normalized even when the other scroll features are off.
+    let mut events = vec![CGEventType::ScrollWheel];
+    if !cfg.buttons.is_empty() {
+        events.extend([
+            CGEventType::OtherMouseDown,
+            CGEventType::OtherMouseUp,
+            CGEventType::OtherMouseDragged,
+        ]);
+    }
+    events
+}
+
 /// Try to create the active remapping tap. Fails without Accessibility.
 pub fn create_remap_tap(cfg: Config, verbose: bool) -> Result<CGEventTap<'static>, ()> {
-    // Scroll direction is normalized even when the other scroll features are off.
-    let events = vec![
-        CGEventType::OtherMouseDown,
-        CGEventType::OtherMouseUp,
-        CGEventType::OtherMouseDragged,
-        CGEventType::ScrollWheel,
-    ];
-    let debounce = Mutex::new(Debounce::new(Duration::from_millis(cfg.tilt_cooldown_ms)));
+    // The callback runs on the tap's run-loop thread.
+    let debounce = RefCell::new(Debounce::new(Duration::from_millis(cfg.tilt_cooldown_ms)));
     CGEventTap::new(
         CGEventTapLocation::Session,
         CGEventTapPlacement::HeadInsertEventTap,
         CGEventTapOptions::Default,
-        events,
+        remap_events(&cfg),
         move |_proxy, etype, event: &CGEvent| {
             if reenable_if_disabled(etype) {
                 return CallbackResult::Keep;
             }
             match etype {
-                CGEventType::ScrollWheel => {
-                    // Native horizontal events first; the Shift rewrite below
-                    // only ever acts on vertical ones.
-                    match classify_horizontal(event, &cfg) {
-                        Horizontal::NotNative => {
-                            // Direction first, so Shift + wheel goes sideways
-                            // in the configured direction too.
-                            natural::apply(event, cfg.natural_scroll);
-                            scroll::rewrite(event, &cfg);
-                            CallbackResult::Keep
+                CGEventType::ScrollWheel => match scroll::process(event, &cfg) {
+                    Horizontal::Pass => CallbackResult::Keep,
+                    Horizontal::Block => {
+                        if verbose {
+                            eprintln!("m720ctl: blocked horizontal scroll (only Shift + wheel scrolls sideways)");
                         }
-                        Horizontal::Pass => {
-                            natural::apply(event, cfg.natural_scroll);
-                            CallbackResult::Keep
-                        }
-                        Horizontal::Block => {
-                            if verbose {
-                                eprintln!("m720ctl: blocked horizontal scroll (only Shift + wheel scrolls sideways)");
-                            }
-                            CallbackResult::Drop
-                        }
-                        Horizontal::Tilt(dir) => {
-                            let fire = debounce
-                                .lock()
-                                .map(|mut d| d.hit(dir, Instant::now()))
-                                .unwrap_or(false);
-                            if fire {
-                                let action = match dir {
-                                    Dir::Left => cfg.tilt_left,
-                                    Dir::Right => cfg.tilt_right,
-                                };
-                                // Always logged: rare, and it's how you tell a
-                                // tilt was seen when an action doesn't happen.
-                                eprintln!("m720ctl: tilt {dir:?} -> {action:?}");
-                                action.run();
-                            } else if verbose {
-                                eprintln!("m720ctl: tilt {dir:?} repeat (ignored)");
-                            }
-                            // Drop every tilt event (repeats too) so apps don't
-                            // also scroll sideways.
-                            CallbackResult::Drop
-                        }
+                        CallbackResult::Drop
                     }
-                }
+                    Horizontal::Tilt(dir) => {
+                        let fire = debounce.borrow_mut().hit(dir, Instant::now());
+                        if fire {
+                            let action = match dir {
+                                Dir::Left => cfg.tilt_left,
+                                Dir::Right => cfg.tilt_right,
+                            };
+                            // Always logged: rare, and it's how you tell a
+                            // tilt was seen when an action doesn't happen.
+                            eprintln!("m720ctl: tilt {dir:?} -> {action:?}");
+                            action.run();
+                        } else if verbose {
+                            eprintln!("m720ctl: tilt {dir:?} repeat (ignored)");
+                        }
+                        // Drop every tilt event (repeats too) so apps don't
+                        // also scroll sideways.
+                        CallbackResult::Drop
+                    }
+                },
                 CGEventType::OtherMouseDown
                 | CGEventType::OtherMouseUp
                 | CGEventType::OtherMouseDragged => {
@@ -140,24 +130,6 @@ pub fn create_remap_tap(cfg: Config, verbose: bool) -> Result<CGEventTap<'static
                 _ => CallbackResult::Keep,
             }
         },
-    )
-}
-
-fn classify_horizontal(event: &CGEvent, cfg: &Config) -> Horizontal {
-    // Classify in device direction, so tilt left is left whatever the system
-    // natural scrolling setting is.
-    let sign = if event.get_integer_value_field(natural::DIRECTION_INVERTED) != 0 {
-        -1
-    } else {
-        1
-    };
-    tilt::classify(
-        sign * event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1),
-        sign * event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2),
-        event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_IS_CONTINUOUS) != 0,
-        event.get_flags().contains(CGEventFlags::CGEventFlagShift),
-        cfg.tilt_enabled,
-        cfg.horizontal_only_with_shift,
     )
 }
 
@@ -241,6 +213,18 @@ mod tests {
     use core_graphics::event::ScrollEventUnit;
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
+    #[test]
+    fn subscribes_to_extra_buttons_only_when_mapped() {
+        use CGEventType::*;
+        let mut cfg = Config::default();
+        assert!(matches!(remap_events(&cfg).as_slice(), [ScrollWheel]));
+        cfg.buttons.insert(2, crate::actions::Action::None);
+        assert!(matches!(
+            remap_events(&cfg).as_slice(),
+            [ScrollWheel, OtherMouseDown, OtherMouseUp, OtherMouseDragged]
+        ));
+    }
+
     /// A scroll event with the field values `--watch` prints.
     fn watched(v: i32, h: i32, natural: i64, flags: CGEventFlags) -> CGEvent {
         let src = CGEventSource::new(CGEventSourceStateID::Private).unwrap();
@@ -260,31 +244,31 @@ mod tests {
         let none = CGEventFlags::CGEventFlagNull;
         // natural=1 means macOS negated the deltas: h=1 is device h=-1 = right.
         assert_eq!(
-            classify_horizontal(&watched(0, 1, 1, none), &cfg),
+            scroll::process(&watched(0, 1, 1, none), &cfg),
             Horizontal::Tilt(Dir::Right)
         );
         assert_eq!(
-            classify_horizontal(&watched(0, -1, 1, none), &cfg),
+            scroll::process(&watched(0, -1, 1, none), &cfg),
             Horizontal::Tilt(Dir::Left)
         );
         // Same physical tilts with system natural scrolling off.
         assert_eq!(
-            classify_horizontal(&watched(0, -1, 0, none), &cfg),
+            scroll::process(&watched(0, -1, 0, none), &cfg),
             Horizontal::Tilt(Dir::Right)
         );
         assert_eq!(
-            classify_horizontal(&watched(0, 1, 0, none), &cfg),
+            scroll::process(&watched(0, 1, 0, none), &cfg),
             Horizontal::Tilt(Dir::Left)
         );
         // Shift + tilt is blocked, plain wheel is left for the other handlers.
         let shift = CGEventFlags::CGEventFlagShift;
         assert_eq!(
-            classify_horizontal(&watched(0, 1, 1, shift), &cfg),
+            scroll::process(&watched(0, 1, 1, shift), &cfg),
             Horizontal::Block
         );
         assert_eq!(
-            classify_horizontal(&watched(-1, 0, 1, none), &cfg),
-            Horizontal::NotNative
+            scroll::process(&watched(-1, 0, 1, none), &cfg),
+            Horizontal::Pass
         );
     }
 }

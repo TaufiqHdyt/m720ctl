@@ -41,11 +41,13 @@ fn post_ctrl_arrow(key: CGKeyCode) -> Result<(), &'static str> {
     let flags = CGEventFlags::CGEventFlagControl
         | CGEventFlags::CGEventFlagNumericPad
         | CGEventFlags::CGEventFlagSecondaryFn;
-    for down in [true, false] {
-        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
-            .map_err(|_| "CGEventSourceCreate failed")?;
-        let ev = CGEvent::new_keyboard_event(source, key, down)
-            .map_err(|_| "CGEventCreateKeyboardEvent failed")?;
+    let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+        .map_err(|_| "CGEventSourceCreate failed")?;
+    let down = CGEvent::new_keyboard_event(source.clone(), key, true)
+        .map_err(|_| "CGEventCreateKeyboardEvent failed")?;
+    let up = CGEvent::new_keyboard_event(source, key, false)
+        .map_err(|_| "CGEventCreateKeyboardEvent failed")?;
+    for ev in [down, up] {
         ev.set_flags(flags);
         ev.post(CGEventTapLocation::HID);
     }

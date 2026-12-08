@@ -117,38 +117,28 @@ fn run(config_path: Option<PathBuf>, verbose: bool) -> ExitCode {
         cfg.tilt_cooldown_ms,
     );
 
-    // Without Accessibility the tap can't be created. Instead of exiting (and
-    // being restarted in a loop by launchd), ask once and wait for the grant.
-    // A running process often doesn't see a grant made after it started, so
-    // under launchd we exit and let KeepAlive start a fresh process instead
-    // of polling forever. From a terminal we keep polling.
-    let started = std::time::Instant::now();
-    let mut first = true;
+    // A running process often doesn't see a new permission grant. Under
+    // launchd, let KeepAlive and ThrottleInterval handle retries. From a
+    // terminal, ask once and keep polling.
     let mut last_status = None;
     let tap = loop {
         if let Ok(tap) = tap::create_remap_tap(cfg.clone(), verbose) {
             break tap;
         }
-        if first {
-            if under_launchd {
-                // We relaunch every ~10 s while waiting: keep it to one line.
-                eprintln!(
-                    "m720ctl: waiting for Accessibility + Input Monitoring for {}",
-                    bin_path()
-                );
-            } else {
-                eprintln!("m720ctl: waiting for permissions.\n{}", permissions::help());
-            }
-            // Under launchd this runs on every relaunch; install.sh opens
-            // the settings panes, so don't pop prompts in a loop.
-            permissions::accessibility(!under_launchd);
-            permissions::input_monitoring(!under_launchd);
-            first = false;
+        if under_launchd {
+            eprintln!(
+                "m720ctl: waiting for Accessibility + Input Monitoring for {}",
+                bin_path()
+            );
+            return ExitCode::FAILURE;
         }
-        // Log the current grant state right away and whenever it changes.
+        let first = last_status.is_none();
+        if first {
+            eprintln!("m720ctl: waiting for permissions.\n{}", permissions::help());
+        }
         let status = (
-            permissions::accessibility(false),
-            permissions::input_monitoring(false),
+            permissions::accessibility(first),
+            permissions::input_monitoring(first),
         );
         if last_status != Some(status) {
             eprintln!(
@@ -156,12 +146,6 @@ fn run(config_path: Option<PathBuf>, verbose: bool) -> ExitCode {
                 status.0, status.1
             );
             last_status = Some(status);
-        }
-        if under_launchd && started.elapsed() >= Duration::from_secs(10) {
-            eprintln!(
-                "m720ctl: no permissions yet; exiting so launchd restarts us with fresh state"
-            );
-            return ExitCode::from(1);
         }
         std::thread::sleep(Duration::from_secs(2));
     };

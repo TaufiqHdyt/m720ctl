@@ -24,23 +24,16 @@ const FIXED_FIELDS: [u32; 2] = [
     EventField::SCROLL_WHEEL_EVENT_FIXED_POINT_DELTA_AXIS_2,
 ];
 
-/// Does the event need flipping to match `natural`?
-pub fn needs_flip(continuous: bool, inverted: bool, natural: bool) -> bool {
-    !continuous && inverted != natural
-}
-
-/// Make a discrete wheel event scroll in the configured direction. Returns
-/// true if the event was changed.
-pub fn apply(event: &CGEvent, natural: bool) -> bool {
-    let continuous =
-        event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_IS_CONTINUOUS) != 0;
-    let inverted = event.get_integer_value_field(DIRECTION_INVERTED) != 0;
-    if !needs_flip(continuous, inverted, natural) {
-        return false;
-    }
+/// Flip a discrete wheel event whose direction differs from `natural`.
+pub fn flip(event: &CGEvent, line_v: i64, natural: bool) {
     // Read everything first: writing the line deltas can make CoreGraphics
     // re-derive the other representations, so explicit values go last.
-    let ints = INT_FIELDS.map(|f| event.get_integer_value_field(f));
+    let ints = [
+        line_v,
+        event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2),
+        event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_1),
+        event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_POINT_DELTA_AXIS_2),
+    ];
     let fixed = FIXED_FIELDS.map(|f| event.get_double_value_field(f));
     for (f, v) in INT_FIELDS.iter().zip(ints) {
         event.set_integer_value_field(*f, -v);
@@ -50,32 +43,18 @@ pub fn apply(event: &CGEvent, natural: bool) -> bool {
     }
     // Keep isDirectionInvertedFromDevice truthful for apps that read it.
     event.set_integer_value_field(DIRECTION_INVERTED, natural as i64);
-    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{config::Config, scroll, tilt::Horizontal};
     use core_graphics::event::ScrollEventUnit;
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     fn wheel_event(v: i32, h: i32) -> CGEvent {
         let src = CGEventSource::new(CGEventSourceStateID::Private).unwrap();
         CGEvent::new_scroll_event(src, ScrollEventUnit::LINE, 2, v, h, 0).unwrap()
-    }
-
-    #[test]
-    fn flip_rules() {
-        // Mouse wheel, system natural on, want off: flip.
-        assert!(needs_flip(false, true, false));
-        // Mouse wheel already matches: leave.
-        assert!(!needs_flip(false, true, true));
-        assert!(!needs_flip(false, false, false));
-        // Mouse wheel, system natural off, want on: flip.
-        assert!(needs_flip(false, false, true));
-        // Trackpad / Magic Mouse: never touched.
-        assert!(!needs_flip(true, true, false));
-        assert!(!needs_flip(true, false, true));
     }
 
     #[test]
@@ -86,7 +65,8 @@ mod tests {
         let fixed = FIXED_FIELDS.map(|f| ev.get_double_value_field(f));
         assert!(ints.iter().all(|v| *v != 0), "{ints:?}");
 
-        assert!(apply(&ev, false));
+        let cfg = Config::default();
+        assert_eq!(scroll::process(&ev, &cfg), Horizontal::Pass);
         assert_eq!(
             INT_FIELDS.map(|f| ev.get_integer_value_field(f)),
             ints.map(|v| -v)
@@ -98,26 +78,33 @@ mod tests {
         assert_eq!(ev.get_integer_value_field(DIRECTION_INVERTED), 0);
 
         // Second pass is a no-op: it now matches the config.
-        assert!(!apply(&ev, false));
+        assert_eq!(scroll::process(&ev, &cfg), Horizontal::Pass);
+        assert_eq!(
+            INT_FIELDS.map(|f| ev.get_integer_value_field(f)),
+            ints.map(|v| -v)
+        );
     }
 
     #[test]
     fn leaves_matching_and_continuous_events() {
+        let cfg = Config::default();
         let ev = wheel_event(-3, 0);
         ev.set_integer_value_field(DIRECTION_INVERTED, 0);
-        assert!(!apply(&ev, false));
+        assert_eq!(scroll::process(&ev, &cfg), Horizontal::Pass);
         assert_eq!(
             ev.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1),
             -3
         );
 
-        let ev = wheel_event(-3, 0);
+        let ev = wheel_event(0, 3);
         ev.set_integer_value_field(DIRECTION_INVERTED, 1);
         ev.set_integer_value_field(EventField::SCROLL_WHEEL_EVENT_IS_CONTINUOUS, 1);
-        assert!(!apply(&ev, false));
-        assert_eq!(
-            ev.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1),
-            -3
-        );
+        let flags = core_graphics::event::CGEventFlags::CGEventFlagShift;
+        ev.set_flags(flags);
+        let ints = INT_FIELDS.map(|f| ev.get_integer_value_field(f));
+        assert_eq!(scroll::process(&ev, &cfg), Horizontal::Pass);
+        assert_eq!(INT_FIELDS.map(|f| ev.get_integer_value_field(f)), ints);
+        assert_eq!(ev.get_integer_value_field(DIRECTION_INVERTED), 1);
+        assert_eq!(ev.get_flags(), flags);
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "m720ctl"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Minimal Logi Options replacement for the Logitech M720 on Apple Silicon macOS: Shift+scroll, wheel tilt to switch desktops, per-mouse scroll direction"
 license = "MIT"
