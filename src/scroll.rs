@@ -24,6 +24,8 @@ pub fn process(event: &CGEvent, cfg: &Config) -> Horizontal {
     let line = event.get_integer_value_field(LINE_V);
     let inverted = event.get_integer_value_field(natural::DIRECTION_INVERTED) != 0;
     let flip = inverted != cfg.natural_scroll;
+    // Check for tilt only when the vertical line delta is zero. Otherwise
+    // defer the horizontal read until we need to reverse both axes.
     let line_h = if line == 0 {
         event.get_integer_value_field(LINE_H)
     } else {
@@ -49,7 +51,12 @@ pub fn process(event: &CGEvent, cfg: &Config) -> Horizontal {
     }
 
     if flip {
-        natural::flip(event, line, cfg.natural_scroll);
+        let horizontal = if line == 0 {
+            line_h
+        } else {
+            event.get_integer_value_field(LINE_H)
+        };
+        natural::flip(event, line, horizontal, cfg.natural_scroll);
     }
     Horizontal::Pass
 }
@@ -64,9 +71,10 @@ fn wants_rewrite(flags: CGEventFlags, shift_only: bool) -> bool {
 /// Rewrite `event` in place if it is a Shift + wheel scroll. Returns true if
 /// the event was changed.
 fn rewrite(event: &CGEvent, flags: CGEventFlags, line: i64, flip: bool, cfg: &Config) -> bool {
-    let fixed = event.get_double_value_field(FIXED_V);
+    // Move the signed 16.16 value directly, including fractional lines.
+    let fixed = event.get_integer_value_field(FIXED_V);
     let point = event.get_integer_value_field(POINT_V);
-    if line == 0 && fixed == 0.0 && point == 0 {
+    if line == 0 && fixed == 0 && point == 0 {
         // Nothing vertical to move (e.g. already horizontal); leave it alone.
         return false;
     }
@@ -77,8 +85,8 @@ fn rewrite(event: &CGEvent, flags: CGEventFlags, line: i64, flip: bool, cfg: &Co
     // representations from it, so the explicit values below must come after.
     event.set_integer_value_field(LINE_V, 0);
     event.set_integer_value_field(LINE_H, sign * line);
-    event.set_double_value_field(FIXED_V, 0.0);
-    event.set_double_value_field(FIXED_H, sign as f64 * fixed);
+    event.set_integer_value_field(FIXED_V, 0);
+    event.set_integer_value_field(FIXED_H, sign * fixed);
     event.set_integer_value_field(POINT_V, 0);
     event.set_integer_value_field(POINT_H, sign * point);
     if flip {

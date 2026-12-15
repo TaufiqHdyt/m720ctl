@@ -25,6 +25,7 @@ m720ctl — Shift+scroll to horizontal and M720 button remapping
 USAGE:
   m720ctl [--config PATH] [--verbose]   run the remapper (what launchd runs)
   m720ctl --watch                       print raw mouse/key events (discover button numbers)
+  m720ctl --check-permissions           show CoreGraphics access without prompting
   m720ctl --print-config [--config PATH] show the effective config
   m720ctl --help | --version
 
@@ -34,6 +35,7 @@ enum Mode {
     Run,
     Watch,
     PrintConfig,
+    CheckPermissions,
 }
 
 fn main() -> ExitCode {
@@ -45,6 +47,7 @@ fn main() -> ExitCode {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--watch" => mode = Mode::Watch,
+            "--check-permissions" => mode = Mode::CheckPermissions,
             "--print-config" => mode = Mode::PrintConfig,
             "--verbose" | "-v" => verbose = true,
             "--config" => match args.next() {
@@ -64,13 +67,20 @@ fn main() -> ExitCode {
     }
 
     match mode {
+        Mode::CheckPermissions => {
+            println!("{}", permissions::report());
+            ExitCode::SUCCESS
+        }
         Mode::Watch => {
+            if !permissions::listen(true) {
+                eprintln!("m720ctl: {}", permissions::WATCH_HELP);
+                return ExitCode::FAILURE;
+            }
             if tap::run_watch().is_err() {
                 eprintln!(
-                    "m720ctl: could not create a listening event tap.\n{}",
-                    permissions::help()
+                    "m720ctl: listening tap failed despite listening access. \
+                     Check the graphical login session."
                 );
-                permissions::input_monitoring(true);
                 return ExitCode::FAILURE;
             }
             unreachable!()
@@ -125,27 +135,27 @@ fn run(config_path: Option<PathBuf>, verbose: bool) -> ExitCode {
         if let Ok(tap) = tap::create_remap_tap(cfg.clone(), verbose) {
             break tap;
         }
-        if under_launchd {
+        // The tap itself is authoritative. Never prompt on a launchd retry.
+        let post = permissions::post_events(!under_launchd && last_status.is_none());
+        if last_status != Some(post) {
             eprintln!(
-                "m720ctl: waiting for Accessibility + Input Monitoring for {}",
+                "m720ctl: active event tap failed for {} (post_events={post})",
                 bin_path()
             );
+            if !post {
+                eprintln!("m720ctl: check {}", permissions::REMAP_HELP);
+                if !under_launchd {
+                    eprintln!("m720ctl: macOS may attribute this request to your terminal app.");
+                }
+            } else {
+                eprintln!(
+                    "m720ctl: check the graphical login session and the scope of the permission grant."
+                );
+            }
+            last_status = Some(post);
+        }
+        if under_launchd {
             return ExitCode::FAILURE;
-        }
-        let first = last_status.is_none();
-        if first {
-            eprintln!("m720ctl: waiting for permissions.\n{}", permissions::help());
-        }
-        let status = (
-            permissions::accessibility(first),
-            permissions::input_monitoring(first),
-        );
-        if last_status != Some(status) {
-            eprintln!(
-                "m720ctl: permissions: accessibility={}, input_monitoring={} (both must be true)",
-                status.0, status.1
-            );
-            last_status = Some(status);
         }
         std::thread::sleep(Duration::from_secs(2));
     };

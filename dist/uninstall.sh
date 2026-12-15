@@ -19,6 +19,7 @@ cat <<MSG
 
 Done. Optionally also remove:
   * the 'm720ctl' entries in System Settings -> Privacy & Security ->
-    Accessibility and Input Monitoring
+    System & App Protection Override (27.3+), Device Control and Data Access
+    (27.0–27.2), or Accessibility (earlier), and any Input Monitoring entry
   * ~/.config/m720ctl and ~/Library/Logs/m720ctl.log
 MSG

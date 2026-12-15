@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `--check-permissions` reports CoreGraphics access for the current process
+  without requesting permissions.
+
+### Changed
+- Guide macOS 27.3 users to System & App Protection Override for remapping.
+  Check event posting for the remapper and listening for `--watch` separately.
+- Skip writes to idle scroll axes when reversing wheel direction. Preserve
+  fractional deltas directly during direction changes and Shift + wheel.
+
 ## [0.1.1] - 2026-12-08
 
 ### Changed

@@ -71,7 +71,7 @@ fn remap_events(cfg: &Config) -> Vec<CGEventType> {
     events
 }
 
-/// Try to create the active remapping tap. Fails without Accessibility.
+/// Try to create the active remapping tap. Requires CoreGraphics posting access.
 pub fn create_remap_tap(cfg: Config, verbose: bool) -> Result<CGEventTap<'static>, ()> {
     // The callback runs on the tap's run-loop thread.
     let debounce = RefCell::new(Debounce::new(Duration::from_millis(cfg.tilt_cooldown_ms)));

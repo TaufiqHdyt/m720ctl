@@ -23,8 +23,8 @@ cargo clippy --all-targets -- -D warnings
 
 CI runs the same checks. To try a change without installing it, stop the
 agent (`launchctl bootout gui/$(id -u)/com.user.m720ctl`) and run
-`cargo run --release -- --verbose` from a terminal that has Accessibility and
-Input Monitoring permission. `./dist/install.sh` brings the agent back.
+`cargo run --release -- --verbose` from a terminal with [event-posting
+access](README.md#3-install-as-a-login-agent). `./dist/install.sh` brings the agent back.
 
 ## Scope
 

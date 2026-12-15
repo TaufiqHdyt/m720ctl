@@ -30,8 +30,9 @@ cd m720ctl
 ./dist/install.sh
 ```
 
-Then turn on `m720ctl` under **Accessibility** and **Input Monitoring** in
-System Settings → Privacy & Security (details in [step 3](#3-install-as-a-login-agent)).
+On macOS 27.3 or later, review **System Settings → Privacy & Security →
+System & App Protection Override** for `m720ctl`. See [step 3](#3-install-as-a-login-agent)
+for permission scope and earlier macOS versions.
 
 ## Requirements
 
@@ -54,8 +55,11 @@ cargo build --release
 ./target/release/m720ctl --watch
 ```
 
-Your terminal app needs **Input Monitoring** for this (System Settings →
-Privacy & Security). Click every button and scroll with and without Shift.
+`--watch` only listens. If macOS denies listening access, check **Input
+Monitoring** for your terminal app in System Settings → Privacy & Security,
+then restart the terminal. This mode prints keycodes too, so stop it with
+Ctrl-C before typing anything sensitive. Click every button and scroll with
+and without Shift.
 You'll see lines like:
 
 ```
@@ -94,16 +98,36 @@ are all blocked, so apps never see that button.
 ./dist/install.sh
 ```
 
-This builds the binary, signs it, installs it to `~/.local/bin/m720ctl`, writes
-`~/Library/LaunchAgents/com.user.m720ctl.plist`, loads the agent, and opens the
-two settings panes. In **System Settings → Privacy & Security**, turn on
-`m720ctl` under both **Accessibility** and **Input Monitoring**. If it isn't
-listed, click `+` and choose `~/.local/bin/m720ctl` (press ⌘⇧G in the file
-picker to type the path).
+The installer builds and signs `~/.local/bin/m720ctl`, installs
+`~/Library/LaunchAgents/com.user.m720ctl.plist`, and starts the agent.
+If the latest startup logged `event tap active`, keep your existing permissions.
 
-You don't need to restart anything. Until the tap can start, the agent exits
-after each failed attempt and launchd retries about every 10 seconds. A fresh
-process can pick up permission grants made since the last attempt.
+The agent changes or blocks mouse events and sends Control + arrow shortcuts.
+For this, macOS checks CoreGraphics event-posting access. If the agent cannot
+start, go to **System Settings → Privacy & Security** and select the pane for
+your macOS version, even if no prompt appeared.
+
+| macOS | Pane for remapping |
+|---|---|
+| 27.3 and later | System & App Protection Override |
+| 27.0–27.2 | Device Control and Data Access |
+| Earlier | Accessibility |
+
+Click **+** and select **m720ctl** under **Recently Requested** if available.
+Otherwise use the app picker and press ⌘⇧G to enter `~/.local/bin/m720ctl`.
+For the login agent, select the installed binary. Running the program from a
+terminal may attribute the request to the terminal instead.
+
+On 27.3, **Choose Apps** limits control to selected apps. That scope may
+prevent m720ctl from installing its session-wide event tap. A full override
+allows much broader control of your Mac, including access to sensitive data.
+Only consider it if you trust the installed build and want global remapping.
+See [Apple’s explanation of the choices](https://support.apple.com/en-us/149699).
+m720ctl does not need Full Disk Access. Input Monitoring alone allows
+`--watch` but cannot authorize remapping.
+
+The agent retries about every 10 seconds if the tap cannot start. Each retry
+uses a fresh process to pick up permission changes without repeated prompts.
 
 Check that it's running:
 
@@ -111,6 +135,13 @@ Check that it's running:
 launchctl print gui/$(id -u)/com.user.m720ctl | grep state
 tail -f ~/Library/Logs/m720ctl.log     # "event tap active" = working
 ```
+
+If the log says `post_events=false`, check the pane above. If it says
+`post_events=true` but the tap failed, check the scope of the grant and
+whether you are logged in to a graphical session.
+For a terminal run, `./target/release/m720ctl --check-permissions` reports
+posting and listening access without prompting. It checks the current
+process only. Use the log to diagnose the login agent.
 
 The log is trimmed to its newest 256 KB at startup once it passes 1 MB.
 
@@ -120,8 +151,8 @@ After a config change, restart it with
 ### Permissions after rebuilding
 
 By default the binary is **ad-hoc signed**. macOS ties an ad-hoc binary's
-permission grant to the exact build, so when a **changed** build is installed,
-remove the old `m720ctl` entries with `-` and add them again. Re-running
+permission grant to the exact build, so if a changed build loses access,
+remove its stale `m720ctl` entry with `−` and add the installed copy again. Re-running
 `install.sh` on an unchanged build keeps the existing grant (signing is
 deterministic, and the script skips the copy). To keep the grant across
 rebuilds, sign with a real identity from your keychain. Replace the example
@@ -154,7 +185,7 @@ permission entries stay; the script tells you where they are.
 | `src/buttons.rs` | `OtherMouse*` + button number → pass / block / run action |
 | `src/actions.rs` | Sends ⌃+arrow key presses (with the fn/numpad flags a real arrow key carries) at the HID level |
 | `src/config.rs` | Defaults + `~/.config/m720ctl/config.toml` |
-| `src/permissions.rs` | Accessibility / Input Monitoring checks and prompts |
+| `src/permissions.rs` | CoreGraphics event posting and listening checks and prompts |
 
 Shift is removed from rewritten scroll events. Otherwise apps that already
 turn Shift+scroll sideways would swap the axes back. By default, scrolls with
