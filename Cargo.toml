@@ -14,7 +14,7 @@ publish = false
 core-graphics = "0.25"
 core-foundation = "0.10"
 serde = { version = "1", features = ["derive"] }
-toml = { version = "0.8", default-features = false, features = ["parse"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
 # new_scroll_event, used only by the scroll tests
